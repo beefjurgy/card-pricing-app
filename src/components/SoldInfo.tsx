@@ -121,7 +121,7 @@ export function SoldInfo({ card, onUpdate }: { card: LibraryCard; onUpdate: (car
 
   if (!card.isSold) {
     return (
-      <button onClick={() => setEditing(true)} className="text-sm text-muted hover:text-foreground transition-colors text-left">
+      <button onClick={() => setEditing(true)} className="block text-sm text-muted hover:text-foreground transition-colors text-left">
         + Mark this card as sold
       </button>
     );

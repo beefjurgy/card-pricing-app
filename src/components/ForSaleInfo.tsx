@@ -79,7 +79,7 @@ export function ForSaleInfo({ card, onUpdate }: { card: LibraryCard; onUpdate: (
 
   if (!card.isForSale) {
     return (
-      <button onClick={() => setEditing(true)} className="text-sm text-muted hover:text-foreground transition-colors text-left">
+      <button onClick={() => setEditing(true)} className="block text-sm text-muted hover:text-foreground transition-colors text-left">
         + List this card for sale
       </button>
     );

@@ -111,7 +111,7 @@ export function PurchaseInfo({ card, onUpdate }: { card: LibraryCard; onUpdate: 
 
   if (typeof card.purchasePrice !== "number") {
     return (
-      <button onClick={() => setEditing(true)} className="text-sm text-muted hover:text-foreground transition-colors text-left">
+      <button onClick={() => setEditing(true)} className="block text-sm text-muted hover:text-foreground transition-colors text-left">
         + Add what you paid for this card
       </button>
     );
