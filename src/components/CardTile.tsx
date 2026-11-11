@@ -105,6 +105,11 @@ export function CardTile({
             <span className="text-white text-sm font-bold tracking-widest border-2 border-white px-3 py-0.5 -rotate-12">SOLD</span>
           </div>
         )}
+        {!card.isSold && card.isForSale && (
+          <span className="absolute top-2 left-1/2 -translate-x-1/2 text-[10px] font-bold tracking-wide px-2 py-0.5 rounded-full bg-up text-white border border-white/30 pointer-events-none">
+            FOR SALE
+          </span>
+        )}
         {isOwner && (
           <button
             onClick={toggleFeatured}

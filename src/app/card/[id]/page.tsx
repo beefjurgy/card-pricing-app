@@ -21,6 +21,8 @@ import { CardTile } from "@/components/CardTile";
 import { SectionHeading } from "@/components/SectionHeading";
 import { PurchaseInfo } from "@/components/PurchaseInfo";
 import { SoldInfo } from "@/components/SoldInfo";
+import { ForSaleInfo } from "@/components/ForSaleInfo";
+import { InquiryThread } from "@/components/InquiryThread";
 import { PrepareListing } from "@/components/PrepareListing";
 import { CardIdentityEditor } from "@/components/CardIdentityEditor";
 import { SetInfoCard } from "@/components/SetInfoCard";
@@ -315,6 +317,11 @@ function CardDetailPageInner() {
                 <span className="text-white text-lg font-bold tracking-widest border-2 border-white px-4 py-1 -rotate-12">SOLD</span>
               </div>
             )}
+            {!card.isSold && card.isForSale && (
+              <span className="absolute top-2 left-1/2 -translate-x-1/2 text-[11px] font-bold tracking-wide px-2.5 py-1 rounded-full bg-up text-white border border-white/30 pointer-events-none">
+                FOR SALE
+              </span>
+            )}
             {isOwner && (
               <label
                 onClick={(e) => e.stopPropagation()}
@@ -442,6 +449,28 @@ function CardDetailPageInner() {
           {isOwner && <PurchaseInfo card={card} onUpdate={setCard} />}
 
           {isOwner && <SoldInfo card={card} onUpdate={setCard} />}
+
+          {isOwner && <ForSaleInfo card={card} onUpdate={setCard} />}
+
+          {!isOwner && card.isForSale && !card.isSold && (
+            <div className="rounded-xl border border-border bg-surface p-4">
+              <p className="text-sm font-medium mb-3">
+                FOR SALE
+                {typeof card.askingPrice === "number" &&
+                  ` — ${card.askingPrice.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 })}`}
+              </p>
+              {session?.user?.id ? (
+                <InquiryThread cardId={card.id} buyerId={session.user.id} />
+              ) : (
+                <p className="text-sm text-muted">
+                  <Link href="/login" className="text-accent hover:underline">
+                    Sign in
+                  </Link>{" "}
+                  to contact the seller.
+                </p>
+              )}
+            </div>
+          )}
 
           {isOwner && <PrepareListing card={card} />}
 

@@ -43,6 +43,8 @@ interface CardRow {
   sold_price: string | null; // NUMERIC comes back as a string from the driver
   sold_date: string | null;
   sold_platform: string | null;
+  is_for_sale: boolean;
+  asking_price: string | null; // NUMERIC comes back as a string from the driver
   is_featured: boolean;
   is_public: boolean;
   description: string | null;
@@ -83,6 +85,8 @@ function rowToCard(row: CardRow): LibraryCard {
     soldPrice: row.sold_price !== null ? Number(row.sold_price) : null,
     soldDate: row.sold_date,
     soldPlatform: row.sold_platform,
+    isForSale: row.is_for_sale,
+    askingPrice: row.asking_price !== null ? Number(row.asking_price) : null,
     isFeatured: row.is_featured,
     isPublic: row.is_public,
     description: row.description,
@@ -276,6 +280,8 @@ export async function updateCard(id: string, patch: Partial<LibraryCard>): Promi
         sold_price = ${merged.soldPrice},
         sold_date = ${merged.soldDate},
         sold_platform = ${merged.soldPlatform},
+        is_for_sale = ${merged.isForSale},
+        asking_price = ${merged.askingPrice},
         is_featured = ${merged.isFeatured},
         is_public = ${merged.isPublic},
         description = ${merged.description},

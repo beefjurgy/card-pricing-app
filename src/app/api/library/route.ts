@@ -73,6 +73,8 @@ export async function POST(req: NextRequest) {
     soldPrice: null,
     soldDate: null,
     soldPlatform: null,
+    isForSale: false,
+    askingPrice: null,
     isFeatured: false,
     isPublic: true,
     description: null,

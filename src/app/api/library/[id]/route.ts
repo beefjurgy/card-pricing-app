@@ -40,6 +40,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     soldPrice?: number | null;
     soldDate?: string | null;
     soldPlatform?: string | null;
+    isForSale?: boolean;
+    askingPrice?: number | null;
     isFeatured?: boolean;
     isPublic?: boolean;
     description?: string | null;
@@ -73,6 +75,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   if ("soldDate" in body) patch.soldDate = body.soldDate || null;
   if ("soldPlatform" in body) patch.soldPlatform = body.soldPlatform || null;
+  if ("isForSale" in body) patch.isForSale = Boolean(body.isForSale);
+  if ("askingPrice" in body) {
+    patch.askingPrice = typeof body.askingPrice === "number" && !Number.isNaN(body.askingPrice) ? body.askingPrice : null;
+  }
   if ("isFeatured" in body) patch.isFeatured = Boolean(body.isFeatured);
   if ("isPublic" in body) patch.isPublic = Boolean(body.isPublic);
   if ("description" in body) patch.description = body.description || null;

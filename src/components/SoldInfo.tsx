@@ -45,6 +45,9 @@ export function SoldInfo({ card, onUpdate }: { card: LibraryCard; onUpdate: (car
       soldPrice: price.trim() ? Number(price) : null,
       soldDate: date || null,
       soldPlatform: platform.trim() || null,
+      // A sold card is no longer available — clear any active "for sale"
+      // listing at the same time, rather than leaving it stale.
+      isForSale: false,
     });
     if (saved) setEditing(false);
   }

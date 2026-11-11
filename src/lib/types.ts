@@ -112,6 +112,8 @@ export interface LibraryCard extends CardIdentity {
   soldPrice: number | null;
   soldDate: string | null;
   soldPlatform: string | null;
+  isForSale: boolean;
+  askingPrice: number | null;
   isFeatured: boolean;
   isPublic: boolean;
   description: string | null;

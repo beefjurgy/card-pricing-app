@@ -85,6 +85,7 @@ export default function PublicProfilePage() {
   const [numberedOnly, setNumberedOnly] = useState(false);
   const [featuredOnly, setFeaturedOnly] = useState(false);
   const [soldOnly, setSoldOnly] = useState(false);
+  const [forSaleOnly, setForSaleOnly] = useState(false);
   const [followCounts, setFollowCounts] = useState<{ followers: number; following: number } | null>(null);
   // A shared profile link should show off the curated highlights first,
   // not the whole raw collection — same "bare visit defaults to Featured"
@@ -165,6 +166,7 @@ export default function PublicProfilePage() {
   const numberedCount = sportFilteredCards.filter(isNumberedCard).length;
   const featuredCount = sportFilteredCards.filter((c) => c.isFeatured).length;
   const soldCount = sportFilteredCards.filter((c) => c.isSold).length;
+  const forSaleCount = sportFilteredCards.filter((c) => c.isForSale).length;
 
   const filteredCards = useMemo(() => {
     return sportFilteredCards.filter((c) => {
@@ -174,9 +176,10 @@ export default function PublicProfilePage() {
       if (numberedOnly && !isNumberedCard(c)) return false;
       if (featuredOnly && !c.isFeatured) return false;
       if (soldOnly && !c.isSold) return false;
+      if (forSaleOnly && !c.isForSale) return false;
       return true;
     });
-  }, [sportFilteredCards, gradedOnly, autoOnly, patchOnly, numberedOnly, featuredOnly, soldOnly]);
+  }, [sportFilteredCards, gradedOnly, autoOnly, patchOnly, numberedOnly, featuredOnly, soldOnly, forSaleOnly]);
 
   const sortedCards = useMemo(() => sortCards(filteredCards, sortBy), [filteredCards, sortBy]);
 
@@ -296,6 +299,9 @@ export default function PublicProfilePage() {
           </button>
           <button onClick={() => setSoldOnly((v) => !v)} className={pillClass(soldOnly)}>
             💸 Sold ({soldCount})
+          </button>
+          <button onClick={() => setForSaleOnly((v) => !v)} className={pillClass(forSaleOnly)}>
+            🏷️ For Sale ({forSaleCount})
           </button>
         </div>
       )}

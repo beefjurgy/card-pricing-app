@@ -51,6 +51,7 @@ function LibraryPageInner() {
   const [numberedOnly, setNumberedOnly] = useState(searchParams.get("numbered") === "1");
   const [featuredOnly, setFeaturedOnly] = useState(searchParams.get("featured") === "1");
   const [soldOnly, setSoldOnly] = useState(searchParams.get("sold") === "1");
+  const [forSaleOnly, setForSaleOnly] = useState(searchParams.get("forSale") === "1");
   // Owned by the persistent header search bar (GlobalSearch), not local
   // state here — derived live from the URL so typing there re-filters this
   // page without needing a shared context or a full remount.
@@ -79,6 +80,7 @@ function LibraryPageInner() {
       searchParams.get("numbered") ||
       searchParams.get("featured") ||
       searchParams.get("sold") ||
+      searchParams.get("forSale") ||
       searchParams.get("q");
     if (!hasAnyFilter && cards.some((c) => c.isFeatured)) setFeaturedOnly(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -95,10 +97,11 @@ function LibraryPageInner() {
     if (numberedOnly) params.set("numbered", "1");
     if (featuredOnly) params.set("featured", "1");
     if (soldOnly) params.set("sold", "1");
+    if (forSaleOnly) params.set("forSale", "1");
     if (searchQuery.trim()) params.set("q", searchQuery.trim());
     const query = params.toString();
     router.replace(query ? `/?${query}` : "/", { scroll: false });
-  }, [isOwner, sortBy, sportFilter, gradedOnly, autoOnly, patchOnly, numberedOnly, featuredOnly, soldOnly, searchQuery, router]);
+  }, [isOwner, sortBy, sportFilter, gradedOnly, autoOnly, patchOnly, numberedOnly, featuredOnly, soldOnly, forSaleOnly, searchQuery, router]);
 
   useEffect(() => {
     fetch("/api/library")
@@ -137,6 +140,7 @@ function LibraryPageInner() {
   const numberedCount = sportFilteredCards.filter(isNumberedCard).length;
   const featuredCount = sportFilteredCards.filter((c) => c.isFeatured).length;
   const soldCount = sportFilteredCards.filter((c) => c.isSold).length;
+  const forSaleCount = sportFilteredCards.filter((c) => c.isForSale).length;
 
   const filteredCards = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -151,9 +155,10 @@ function LibraryPageInner() {
       if (numberedOnly && !isNumberedCard(c)) return false;
       if (featuredOnly && !c.isFeatured) return false;
       if (soldOnly && !c.isSold) return false;
+      if (forSaleOnly && !c.isForSale) return false;
       return true;
     });
-  }, [cards, sportFilteredCards, gradedOnly, autoOnly, patchOnly, numberedOnly, featuredOnly, soldOnly, searchQuery]);
+  }, [cards, sportFilteredCards, gradedOnly, autoOnly, patchOnly, numberedOnly, featuredOnly, soldOnly, forSaleOnly, searchQuery]);
 
   function handleFeaturedChange(id: string, isFeatured: boolean) {
     setCards((prev) => (prev ? prev.map((c) => (c.id === id ? { ...c, isFeatured } : c)) : prev));
@@ -304,6 +309,14 @@ function LibraryPageInner() {
             }`}
           >
             💸 Sold ({soldCount})
+          </button>
+          <button
+            onClick={() => setForSaleOnly((v) => !v)}
+            className={`px-3 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${
+              forSaleOnly ? "bg-brand text-white" : "bg-surface-2 text-muted hover:text-foreground"
+            }`}
+          >
+            🏷️ For Sale ({forSaleCount})
           </button>
         </div>
       )}
