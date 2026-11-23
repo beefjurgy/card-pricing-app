@@ -262,6 +262,56 @@ export async function getCard(id: string): Promise<LibraryCard | null> {
   return rows.length ? rowToCard(rows[0]) : null;
 }
 
+export interface RelatedCards {
+  bySet: LibraryCard[];
+  byPlayer: LibraryCard[];
+}
+
+// Both lists are scoped to the SAME collection the viewed card belongs to
+// (its owner's), never the viewer's own — browsing someone else's set/player
+// matches should surface more of THEIR cards, not yours. A non-owner viewer
+// only ever sees that owner's public cards, same boundary as every other
+// cross-user read; the owner viewing their own card sees everything,
+// public or not. Two full queries per list rather than one with a
+// conditionally-included clause, matching this file's existing style of
+// duplicating a query rather than building one dynamically.
+export async function getRelatedCards(card: LibraryCard, viewerId: string | null | undefined): Promise<RelatedCards> {
+  if (!card.userId) return { bySet: [], byPlayer: [] };
+  const publicOnly = viewerId !== card.userId;
+
+  const [bySetRows, byPlayerRows] = (await Promise.all([
+    publicOnly
+      ? sql`
+          SELECT * FROM cards
+          WHERE user_id = ${card.userId} AND id != ${card.id} AND year = ${card.year} AND brand = ${card.brand} AND set_name = ${card.setName}
+            AND is_public = true
+          ORDER BY date_added DESC
+          LIMIT 6
+        `
+      : sql`
+          SELECT * FROM cards
+          WHERE user_id = ${card.userId} AND id != ${card.id} AND year = ${card.year} AND brand = ${card.brand} AND set_name = ${card.setName}
+          ORDER BY date_added DESC
+          LIMIT 6
+        `,
+    publicOnly
+      ? sql`
+          SELECT * FROM cards
+          WHERE user_id = ${card.userId} AND id != ${card.id} AND player = ${card.player} AND is_public = true
+          ORDER BY date_added DESC
+          LIMIT 6
+        `
+      : sql`
+          SELECT * FROM cards
+          WHERE user_id = ${card.userId} AND id != ${card.id} AND player = ${card.player}
+          ORDER BY date_added DESC
+          LIMIT 6
+        `,
+  ])) as [CardRow[], CardRow[]];
+
+  return { bySet: bySetRows.map(rowToCard), byPlayer: byPlayerRows.map(rowToCard) };
+}
+
 // Mirrors the route's PATCH allowlist — purchase info, sold info, isFeatured,
 // the generated description, and now the identity fields (editable via the
 // in-app card editor). Valuation and images are deliberately absent: they

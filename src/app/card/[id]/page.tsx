@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Image from "next/image";
@@ -17,7 +17,7 @@ import { PlayerBuzz, HeatScore } from "@/components/PlayerBuzz";
 import { ShopSupplies } from "@/components/ShopSupplies";
 import { CommentThread } from "@/components/CommentThread";
 import { CardDescription } from "@/components/CardDescription";
-import { CardTile } from "@/components/CardTile";
+import { RelatedCards } from "@/components/RelatedCards";
 import { SectionHeading } from "@/components/SectionHeading";
 import { PurchaseInfo } from "@/components/PurchaseInfo";
 import { SoldInfo } from "@/components/SoldInfo";
@@ -61,7 +61,6 @@ function CardDetailPageInner() {
   // or null), since session.user.id never equals either.
   const isOwner = Boolean(session?.user?.id) && session?.user?.id === card?.userId;
   const [neighbors, setNeighbors] = useState<Neighbors | null>(null);
-  const [allCards, setAllCards] = useState<LibraryCard[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Tracks which of THIS card's own images is open — lets the lightbox's
@@ -151,7 +150,6 @@ function CardDetailPageInner() {
       .then((data) => {
         const cards = data?.cards as LibraryCard[] | undefined;
         if (!cards) return;
-        setAllCards(cards);
         const ordered = sortCards(cards, sortBy);
         const index = ordered.findIndex((c) => c.id === params.id);
         if (index === -1) {
@@ -201,19 +199,6 @@ function CardDetailPageInner() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxSide, neighbors, sortBy, router]);
-
-  // Same player, any other card in the library — not scoped to year/set/parallel,
-  // since the point is just "what else do I have of this guy" at a glance.
-  // A multi-player card (e.g. "Aaron Judge / Greg Bird") is split on "/" so
-  // it shows up under either player's individual page too, not just an
-  // exact whole-string match against another dual-player card naming the
-  // exact same pair.
-  const splitPlayers = (name: string) => name.split("/").map((p) => p.trim().toLowerCase());
-  const otherCards = useMemo(() => {
-    if (!allCards || !card) return [];
-    const players = new Set(splitPlayers(card.player));
-    return allCards.filter((c) => c.id !== card.id && splitPlayers(c.player).some((p) => players.has(p)));
-  }, [allCards, card]);
 
   async function handleDelete() {
     if (!card) return;
@@ -527,16 +512,7 @@ function CardDetailPageInner() {
             </div>
           )}
 
-          {otherCards.length > 0 && (
-            <div>
-              <SectionHeading className="mb-3">More From This Player</SectionHeading>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {otherCards.map((c) => (
-                  <CardTile key={c.id} card={c} />
-                ))}
-              </div>
-            </div>
-          )}
+          <RelatedCards cardId={card.id} />
 
           <CommentThread apiBase={`/api/library/${card.id}/comments`} canModerate={isOwner} />
 
