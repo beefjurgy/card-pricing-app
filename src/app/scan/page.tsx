@@ -25,7 +25,14 @@ const EMPTY_IDENTITY: CardIdentity = {
   autographGrade: "",
 };
 
-type Step = "upload" | "identifying" | "review" | "saving";
+type Step = "upload" | "pairing" | "identifying" | "review" | "saving" | "complete";
+
+interface QueueItem {
+  front: File;
+  frontPreviewUrl: string;
+  back: File | null;
+  backPreviewUrl: string | null;
+}
 
 // Phone camera photos routinely run 3-4MB uncompressed at full resolution —
 // sending both front and back together easily blows past Vercel's 4.5MB
@@ -68,10 +75,22 @@ export default function ScanPage() {
   const backCameraInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<Step>("upload");
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [backImageFile, setBackImageFile] = useState<File | null>(null);
-  const [backPreviewUrl, setBackPreviewUrl] = useState<string | null>(null);
+
+  // Staged before pairing/identification begins — front and back photos are
+  // picked independently (possibly across several drops/taps), then paired
+  // up by selection order once "Start" is clicked. Kept separate from the
+  // queue itself so removing a stray photo here is a plain array filter.
+  const [pendingFronts, setPendingFronts] = useState<{ file: File; previewUrl: string }[]>([]);
+  const [pendingBacks, setPendingBacks] = useState<{ file: File; previewUrl: string }[]>([]);
+
+  // The queue, built once from pendingFronts/pendingBacks — one entry per
+  // card, walked front-to-back as each is identified, reviewed, and saved.
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [savedCards, setSavedCards] = useState<{ id: string; player: string }[]>([]);
+  const current = queue[currentIndex] ?? null;
+  const isBatch = queue.length > 1;
+
   const [identity, setIdentity] = useState<CardIdentity>(EMPTY_IDENTITY);
   const [identifyConfidence, setIdentifyConfidence] = useState<"high" | "medium" | "low">("medium");
   const [identifyNotes, setIdentifyNotes] = useState("");
@@ -81,33 +100,42 @@ export default function ScanPage() {
   const [purchaseDate, setPurchaseDate] = useState("");
   const [purchasePlatform, setPurchasePlatform] = useState("");
 
-  async function handleFile(file: File) {
+  async function handleFronts(files: FileList | File[]) {
     setError(null);
-    const compressed = await compressImage(file);
-    setImageFile(compressed);
-    setPreviewUrl(URL.createObjectURL(compressed));
+    const compressed = await Promise.all(Array.from(files).map(compressImage));
+    setPendingFronts((prev) => [...prev, ...compressed.map((file) => ({ file, previewUrl: URL.createObjectURL(file) }))]);
   }
 
-  async function handleBackFile(file: File) {
-    const compressed = await compressImage(file);
-    setBackImageFile(compressed);
-    setBackPreviewUrl(URL.createObjectURL(compressed));
+  async function handleBacks(files: FileList | File[]) {
+    const compressed = await Promise.all(Array.from(files).map(compressImage));
+    setPendingBacks((prev) => [...prev, ...compressed.map((file) => ({ file, previewUrl: URL.createObjectURL(file) }))]);
   }
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) handleFile(file);
+    if (e.dataTransfer.files?.length) handleFronts(e.dataTransfer.files);
   }
 
-  async function identifyCard() {
-    if (!imageFile) return;
+  function resetIdentityState() {
+    setIdentity(EMPTY_IDENTITY);
+    setIdentifyConfidence("medium");
+    setIdentifyNotes("");
+    setNeedsApiKey(false);
+    setPurchasePrice("");
+    setPurchaseDate("");
+    setPurchasePlatform("");
+    setError(null);
+  }
+
+  async function identifyAt(items: QueueItem[], index: number) {
+    const item = items[index];
+    if (!item) return;
     setStep("identifying");
     setError(null);
     try {
       const fd = new FormData();
-      fd.append("image", imageFile);
-      if (backImageFile) fd.append("backImage", backImageFile);
+      fd.append("image", item.front);
+      if (item.back) fd.append("backImage", item.back);
       const res = await fetch("/api/identify", { method: "POST", body: fd });
       const data = await res.json();
 
@@ -118,8 +146,12 @@ export default function ScanPage() {
         return;
       }
       if (data.error) {
+        // A manual-entry fallback rather than kicking back to "upload" —
+        // that step no longer represents "this one photo," so staying in
+        // review with blank fields (or Skip) keeps a batch moving.
         setError(data.error);
-        setStep("upload");
+        setIdentity(EMPTY_IDENTITY);
+        setStep("review");
         return;
       }
 
@@ -145,7 +177,46 @@ export default function ScanPage() {
       setStep("review");
     } catch {
       setError("Could not reach the identification service. Try again.");
-      setStep("upload");
+      setIdentity(EMPTY_IDENTITY);
+      setStep("review");
+    }
+  }
+
+  function startQueue() {
+    if (pendingFronts.length === 0) return;
+    const items: QueueItem[] = pendingFronts.map(({ file, previewUrl }, i) => ({
+      front: file,
+      frontPreviewUrl: previewUrl,
+      back: pendingBacks[i]?.file ?? null,
+      backPreviewUrl: pendingBacks[i]?.previewUrl ?? null,
+    }));
+    setQueue(items);
+    setCurrentIndex(0);
+    setSavedCards([]);
+    if (items.length > 1) {
+      setStep("pairing");
+    } else {
+      resetIdentityState();
+      identifyAt(items, 0);
+    }
+  }
+
+  function removeQueueItem(index: number) {
+    setQueue((prev) => prev.filter((_, i) => i !== index));
+  }
+
+  function removeQueueItemBack(index: number) {
+    setQueue((prev) => prev.map((item, i) => (i === index ? { ...item, back: null, backPreviewUrl: null } : item)));
+  }
+
+  function advanceOrFinish() {
+    const next = currentIndex + 1;
+    if (next < queue.length) {
+      setCurrentIndex(next);
+      resetIdentityState();
+      identifyAt(queue, next);
+    } else {
+      setStep("complete");
     }
   }
 
@@ -158,8 +229,8 @@ export default function ScanPage() {
     setError(null);
     try {
       const fd = new FormData();
-      if (imageFile) fd.append("image", imageFile);
-      if (backImageFile) fd.append("backImage", backImageFile);
+      if (current?.front) fd.append("image", current.front);
+      if (current?.back) fd.append("backImage", current.back);
       fd.append("identity", JSON.stringify(identity));
       fd.append("identifyConfidence", identifyConfidence);
       fd.append("identifyNotes", identifyNotes);
@@ -173,11 +244,30 @@ export default function ScanPage() {
         setStep("review");
         return;
       }
-      router.push(`/card/${data.card.id}`);
+      if (isBatch) {
+        setSavedCards((prev) => [...prev, { id: data.card.id, player: data.card.player }]);
+        advanceOrFinish();
+      } else {
+        router.push(`/card/${data.card.id}`);
+      }
     } catch {
       setError("Could not save this card. Try again.");
       setStep("review");
     }
+  }
+
+  function skipCurrent() {
+    advanceOrFinish();
+  }
+
+  function startOver() {
+    setStep("upload");
+    setPendingFronts([]);
+    setPendingBacks([]);
+    setQueue([]);
+    setCurrentIndex(0);
+    setSavedCards([]);
+    resetIdentityState();
   }
 
   function field<K extends keyof CardIdentity>(key: K) {
@@ -209,14 +299,15 @@ export default function ScanPage() {
     <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8">
       <h1 className="text-3xl font-bold tracking-tight mb-1">Add a Card</h1>
       <p className="text-muted text-sm mb-8">
-        Upload a photo and we&apos;ll identify the card, then look up recent sales to estimate its value.
+        Upload one or many photos at once and we&apos;ll identify each card, then look up recent sales to estimate its
+        value.
       </p>
 
       {error && (
         <div className="mb-6 rounded-lg border border-down/40 bg-down/10 px-4 py-3 text-sm text-down">{error}</div>
       )}
 
-      {step === "upload" || step === "identifying" ? (
+      {step === "upload" && (
         <div className="space-y-6">
           <div
             onDrop={onDrop}
@@ -224,24 +315,43 @@ export default function ScanPage() {
             onClick={() => fileInputRef.current?.click()}
             className="cursor-pointer rounded-xl border-2 border-dashed border-border bg-surface hover:border-accent-2/50 transition-colors p-10 text-center"
           >
-            {previewUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={previewUrl} alt="Selected card" className="mx-auto max-h-72 rounded-lg object-contain" />
+            {pendingFronts.length > 0 ? (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
+                {pendingFronts.map((f, i) => (
+                  <div key={f.previewUrl} className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={f.previewUrl} alt="" className="w-full aspect-[3/4] rounded-md object-cover border border-border" />
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingFronts((prev) => prev.filter((_, idx) => idx !== i));
+                      }}
+                      className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-down text-white text-xs flex items-center justify-center"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <div className="flex items-center justify-center aspect-[3/4] rounded-md border border-dashed border-border text-muted text-xs">
+                  + Add more
+                </div>
+              </div>
             ) : (
               <>
                 <p className="text-4xl mb-3">📷</p>
-                <p className="font-medium">Drop a card photo here, or click to choose one</p>
-                <p className="text-muted text-sm mt-1">JPG or PNG, front of the card works best</p>
+                <p className="font-medium">Drop one or more card photos here, or click to choose</p>
+                <p className="text-muted text-sm mt-1">JPG or PNG, front of each card works best</p>
               </>
             )}
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
+              multiple
               className="sr-only"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleFile(file);
+                if (e.target.files?.length) handleFronts(e.target.files);
+                e.target.value = "";
               }}
             />
           </div>
@@ -261,56 +371,60 @@ export default function ScanPage() {
               className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) handleFile(file);
+                if (file) handleFronts([file]);
+                e.target.value = "";
               }}
             />
           </div>
 
           <div className="rounded-xl border border-border bg-surface p-4">
             <p className="text-sm font-medium">
-              Back of card <span className="text-muted font-normal">(optional)</span>
+              Back photos <span className="text-muted font-normal">(optional)</span>
             </p>
             <p className="text-muted text-xs mt-0.5 mb-3">
-              Helps confirm the set, card number, or a serial number the front doesn&apos;t show clearly.
+              Helps confirm the set, card number, or a serial number the front doesn&apos;t show clearly. Select backs
+              in the same order as the fronts above — you&apos;ll get a chance to double-check the pairing before
+              anything&apos;s identified.
             </p>
-            {backPreviewUrl ? (
-              <div className="flex items-center gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={backPreviewUrl} alt="Back of card" className="h-20 rounded-md object-contain border border-border" />
-                <button
-                  onClick={() => {
-                    setBackImageFile(null);
-                    setBackPreviewUrl(null);
-                  }}
-                  className="text-sm text-down hover:underline"
-                >
-                  Remove
-                </button>
-              </div>
-            ) : (
-              <div className="flex gap-3">
-                <button
-                  onClick={() => backFileInputRef.current?.click()}
-                  className="flex-1 py-2 rounded-md border border-border text-sm hover:bg-surface-2 transition-colors"
-                >
-                  Choose Photo
-                </button>
-                <button
-                  onClick={() => backCameraInputRef.current?.click()}
-                  className="flex-1 py-2 rounded-md border border-border text-sm hover:bg-surface-2 transition-colors"
-                >
-                  📷 Take Photo
-                </button>
+            {pendingBacks.length > 0 && (
+              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 mb-3">
+                {pendingBacks.map((b, i) => (
+                  <div key={b.previewUrl} className="relative">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={b.previewUrl} alt="" className="w-full aspect-[3/4] rounded-md object-cover border border-border" />
+                    <button
+                      onClick={() => setPendingBacks((prev) => prev.filter((_, idx) => idx !== i))}
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-down text-white text-[10px] flex items-center justify-center"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
+            <div className="flex gap-3">
+              <button
+                onClick={() => backFileInputRef.current?.click()}
+                className="flex-1 py-2 rounded-md border border-border text-sm hover:bg-surface-2 transition-colors"
+              >
+                Choose Photos
+              </button>
+              <button
+                onClick={() => backCameraInputRef.current?.click()}
+                className="flex-1 py-2 rounded-md border border-border text-sm hover:bg-surface-2 transition-colors"
+              >
+                📷 Take Photo
+              </button>
+            </div>
             <input
               ref={backFileInputRef}
               type="file"
               accept="image/*"
+              multiple
               className="sr-only"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleBackFile(file);
+                if (e.target.files?.length) handleBacks(e.target.files);
+                e.target.value = "";
               }}
             />
             <input
@@ -321,236 +435,347 @@ export default function ScanPage() {
               className="sr-only"
               onChange={(e) => {
                 const file = e.target.files?.[0];
-                if (file) handleBackFile(file);
+                if (file) handleBacks([file]);
+                e.target.value = "";
               }}
             />
           </div>
 
           <button
-            disabled={!imageFile || step === "identifying"}
-            onClick={identifyCard}
+            disabled={pendingFronts.length === 0}
+            onClick={startQueue}
             className="w-full py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            {step === "identifying" ? "Identifying card…" : "Identify Card"}
+            {pendingFronts.length > 1 ? `Continue with ${pendingFronts.length} Cards` : "Identify Card"}
           </button>
         </div>
-      ) : (
+      )}
+
+      {step === "pairing" && (
         <div className="space-y-6">
-          {previewUrl && (
-            <div className="flex items-center justify-center gap-4">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={previewUrl} alt="Front of card" className="max-h-56 rounded-lg object-contain" />
-              {backPreviewUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={backPreviewUrl} alt="Back of card" className="max-h-56 rounded-lg object-contain" />
-              )}
-            </div>
-          )}
-
-          {needsApiKey && (
-            <div className="rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm text-accent">
-              AI identification isn&apos;t configured yet (no <code>ANTHROPIC_API_KEY</code> set on the server). Fill in
-              the card details below by hand — everything else still works.
-            </div>
-          )}
-          {!needsApiKey && identifyNotes && (
-            <div className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-muted">
-              <span className="text-foreground font-medium">AI notes: </span>
-              {identifyNotes}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-border bg-surface p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="flex flex-col gap-1 text-sm sm:col-span-2">
-              Player *
-              <input
-                {...field("player")}
-                required
-                placeholder="e.g. Mike Trout"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Sport
-              <select
-                {...field("sport")}
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              >
-                {SPORTS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Year
-              <input
-                {...field("year")}
-                placeholder="e.g. 2011"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Brand
-              <input
-                {...field("brand")}
-                placeholder="e.g. Topps"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Set
-              <input
-                {...field("setName")}
-                placeholder="e.g. Chrome"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Card Number
-              <input
-                {...field("cardNumber")}
-                placeholder="e.g. 193"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Parallel / Variant
-              <input
-                {...field("parallel")}
-                placeholder="e.g. Base Rookie, Silver Prizm"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Other
-              <input
-                {...field("otherDetails")}
-                placeholder="e.g. Color Match"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Grading Company
-              <input
-                {...field("gradingCompany")}
-                placeholder="e.g. PSA (leave blank if raw)"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Grade
-              <input
-                {...field("grade")}
-                placeholder="e.g. 10"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              Cert # (from the slab label)
-              <input
-                {...field("certNumber")}
-                placeholder="e.g. 55120539 (leave blank if raw)"
-                className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-              />
-            </label>
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={identity.isAutograph}
-                onChange={(e) =>
-                  setIdentity((prev) => ({
-                    ...prev,
-                    isAutograph: e.target.checked,
-                    ...(e.target.checked ? {} : { autographCompany: "", autographGrade: "" }),
-                  }))
-                }
-                className="accent-accent"
-              />
-              ✍️ Autographed
-            </label>
-            {identity.isAutograph && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label className="flex flex-col gap-1 text-sm">
-                  Autograph Authenticator
-                  <input
-                    {...field("autographCompany")}
-                    placeholder="e.g. PSA/DNA, JSA, Beckett Authentication"
-                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  Autograph Grade
-                  <input
-                    {...field("autographGrade")}
-                    placeholder="e.g. 10 (leave blank if not separately graded)"
-                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-                  />
-                </label>
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
-            <p className="text-sm font-medium">💰 Purchase Info (optional)</p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <label className="flex flex-col gap-1 text-sm">
-                Price Paid
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={purchasePrice}
-                  onChange={(e) => setPurchasePrice(e.target.value)}
-                  placeholder="e.g. 45.00"
-                  className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                Date Purchased
-                <input
-                  type="date"
-                  value={purchaseDate}
-                  onChange={(e) => setPurchaseDate(e.target.value)}
-                  className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">
-                Platform / Source
-                <select
-                  value={purchasePlatform}
-                  onChange={(e) => setPurchasePlatform(e.target.value)}
-                  className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+          <p className="text-sm text-muted">
+            Double-check the front/back pairing below before we identify all {queue.length} cards — remove a back
+            photo if it landed on the wrong card, or remove a card entirely if it doesn&apos;t belong.
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+            {queue.map((item, i) => (
+              <div key={item.frontPreviewUrl} className="rounded-xl border border-border bg-surface p-3 relative">
+                <button
+                  onClick={() => removeQueueItem(i)}
+                  className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-down text-white text-xs flex items-center justify-center z-10"
+                  title="Remove this card"
                 >
-                  <option value="">—</option>
-                  {PLATFORM_OPTIONS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
+                  ✕
+                </button>
+                <p className="text-xs text-muted mb-2">Card {i + 1}</p>
+                <div className="flex gap-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={item.frontPreviewUrl} alt="Front" className="flex-1 aspect-[3/4] rounded-md object-cover border border-border" />
+                  {item.backPreviewUrl && (
+                    <div className="flex-1 relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={item.backPreviewUrl} alt="Back" className="w-full aspect-[3/4] rounded-md object-cover border border-border" />
+                      <button
+                        onClick={() => removeQueueItemBack(i)}
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-down text-white text-[10px] flex items-center justify-center"
+                        title="Remove back photo from this card"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
           </div>
-
           <div className="flex gap-3">
             <button
-              onClick={() => setStep("upload")}
+              onClick={startOver}
               className="px-4 py-3 rounded-md border border-border text-muted hover:text-foreground transition-colors"
             >
               Back
             </button>
             <button
-              disabled={step === "saving"}
-              onClick={addToLibrary}
+              disabled={queue.length === 0}
+              onClick={() => {
+                resetIdentityState();
+                identifyAt(queue, 0);
+              }}
               className="flex-1 py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity disabled:opacity-40"
             >
-              {step === "saving" ? "Saving…" : "Get Valuation & Add to Nukes"}
+              Start Identifying ({queue.length} card{queue.length === 1 ? "" : "s"})
             </button>
+          </div>
+        </div>
+      )}
+
+      {(step === "identifying" || step === "review" || step === "saving") && (
+        <div className="space-y-6">
+          {isBatch && (
+            <p className="text-sm text-muted">
+              Card {currentIndex + 1} of {queue.length}
+              {savedCards.length > 0 && ` · ${savedCards.length} saved so far`}
+            </p>
+          )}
+
+          {current && (
+            <div className="flex items-center justify-center gap-4">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={current.frontPreviewUrl} alt="Front of card" className="max-h-56 rounded-lg object-contain" />
+              {current.backPreviewUrl && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={current.backPreviewUrl} alt="Back of card" className="max-h-56 rounded-lg object-contain" />
+              )}
+            </div>
+          )}
+
+          {step === "identifying" && <p className="text-center text-muted text-sm">Identifying card…</p>}
+
+          {step !== "identifying" && (
+            <>
+              {needsApiKey && (
+                <div className="rounded-lg border border-accent/40 bg-accent/10 px-4 py-3 text-sm text-accent">
+                  AI identification isn&apos;t configured yet (no <code>ANTHROPIC_API_KEY</code> set on the server). Fill
+                  in the card details below by hand — everything else still works.
+                </div>
+              )}
+              {!needsApiKey && identifyNotes && (
+                <div className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-muted">
+                  <span className="text-foreground font-medium">AI notes: </span>
+                  {identifyNotes}
+                </div>
+              )}
+
+              <div className="rounded-xl border border-border bg-surface p-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="flex flex-col gap-1 text-sm sm:col-span-2">
+                  Player *
+                  <input
+                    {...field("player")}
+                    required
+                    placeholder="e.g. Mike Trout"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Sport
+                  <select
+                    {...field("sport")}
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  >
+                    {SPORTS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Year
+                  <input
+                    {...field("year")}
+                    placeholder="e.g. 2011"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Brand
+                  <input
+                    {...field("brand")}
+                    placeholder="e.g. Topps"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Set
+                  <input
+                    {...field("setName")}
+                    placeholder="e.g. Chrome"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Card Number
+                  <input
+                    {...field("cardNumber")}
+                    placeholder="e.g. 193"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Parallel / Variant
+                  <input
+                    {...field("parallel")}
+                    placeholder="e.g. Base Rookie, Silver Prizm"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Other
+                  <input
+                    {...field("otherDetails")}
+                    placeholder="e.g. Color Match"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Grading Company
+                  <input
+                    {...field("gradingCompany")}
+                    placeholder="e.g. PSA (leave blank if raw)"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Grade
+                  <input
+                    {...field("grade")}
+                    placeholder="e.g. 10"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Cert # (from the slab label)
+                  <input
+                    {...field("certNumber")}
+                    placeholder="e.g. 55120539 (leave blank if raw)"
+                    className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                  />
+                </label>
+              </div>
+
+              <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={identity.isAutograph}
+                    onChange={(e) =>
+                      setIdentity((prev) => ({
+                        ...prev,
+                        isAutograph: e.target.checked,
+                        ...(e.target.checked ? {} : { autographCompany: "", autographGrade: "" }),
+                      }))
+                    }
+                    className="accent-accent"
+                  />
+                  ✍️ Autographed
+                </label>
+                {identity.isAutograph && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="flex flex-col gap-1 text-sm">
+                      Autograph Authenticator
+                      <input
+                        {...field("autographCompany")}
+                        placeholder="e.g. PSA/DNA, JSA, Beckett Authentication"
+                        className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-sm">
+                      Autograph Grade
+                      <input
+                        {...field("autographGrade")}
+                        placeholder="e.g. 10 (leave blank if not separately graded)"
+                        className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-border bg-surface p-5 space-y-4">
+                <p className="text-sm font-medium">💰 Purchase Info (optional)</p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <label className="flex flex-col gap-1 text-sm">
+                    Price Paid
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={purchasePrice}
+                      onChange={(e) => setPurchasePrice(e.target.value)}
+                      placeholder="e.g. 45.00"
+                      className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-sm">
+                    Date Purchased
+                    <input
+                      type="date"
+                      value={purchaseDate}
+                      onChange={(e) => setPurchaseDate(e.target.value)}
+                      className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-sm">
+                    Platform / Source
+                    <select
+                      value={purchasePlatform}
+                      onChange={(e) => setPurchasePlatform(e.target.value)}
+                      className="px-3 py-2 rounded-md bg-surface-2 border border-border focus:border-accent-2 outline-none"
+                    >
+                      <option value="">—</option>
+                      {PLATFORM_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex gap-3">
+                {isBatch && (
+                  <button
+                    onClick={skipCurrent}
+                    disabled={step === "saving"}
+                    className="px-4 py-3 rounded-md border border-border text-muted hover:text-foreground transition-colors disabled:opacity-40"
+                  >
+                    Skip
+                  </button>
+                )}
+                <button
+                  disabled={step === "saving"}
+                  onClick={addToLibrary}
+                  className="flex-1 py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity disabled:opacity-40"
+                >
+                  {step === "saving"
+                    ? "Saving…"
+                    : isBatch && currentIndex < queue.length - 1
+                      ? "Save & Next Card"
+                      : "Get Valuation & Add to Nukes"}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {step === "complete" && (
+        <div className="space-y-6 text-center">
+          <p className="text-4xl">🎉</p>
+          <h2 className="text-xl font-bold">
+            Added {savedCards.length} card{savedCards.length === 1 ? "" : "s"}
+          </h2>
+          <div className="flex flex-col gap-2 max-w-sm mx-auto text-left">
+            {savedCards.map((c) => (
+              <Link key={c.id} href={`/card/${c.id}`} className="text-sm text-accent hover:underline">
+                {c.player} ↗
+              </Link>
+            ))}
+          </div>
+          <div className="flex gap-3 justify-center">
+            <button
+              onClick={startOver}
+              className="px-4 py-3 rounded-md border border-border text-muted hover:text-foreground transition-colors"
+            >
+              Scan More
+            </button>
+            <Link
+              href="/"
+              className="px-4 py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity"
+            >
+              Back to Collection
+            </Link>
           </div>
         </div>
       )}
