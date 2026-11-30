@@ -6,6 +6,7 @@ import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { CardIdentity, Sport } from "@/lib/types";
 import { ALL_SPORTS as SPORTS } from "@/lib/cardFilters";
+import { compressImage } from "@/lib/imageCompress";
 const PLATFORM_OPTIONS = ["Whatnot", "eBay", "Facebook", "Store"];
 
 const EMPTY_IDENTITY: CardIdentity = {
@@ -32,38 +33,6 @@ interface QueueItem {
   frontPreviewUrl: string;
   back: File | null;
   backPreviewUrl: string | null;
-}
-
-// Phone camera photos routinely run 3-4MB uncompressed at full resolution —
-// sending both front and back together easily blows past Vercel's 4.5MB
-// serverless request body cap (the deployed app failed identification with
-// exactly that symptom). A card's fine print is legible well below full
-// camera resolution, so downscale + re-encode before any upload.
-async function compressImage(file: File, maxDimension = 1600, quality = 0.85): Promise<File> {
-  if (file.size < 1_000_000) return file; // already small — skip the round trip through canvas
-
-  try {
-    const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
-    const width = Math.round(bitmap.width * scale);
-    const height = Math.round(bitmap.height * scale);
-
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return file;
-    ctx.drawImage(bitmap, 0, 0, width, height);
-
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (!blob) return file;
-
-    return new File([blob], file.name.replace(/\.\w+$/, ".jpg"), { type: "image/jpeg" });
-  } catch {
-    // Decoding/canvas can fail for an unusual format — fall back to the
-    // original file rather than blocking the scan entirely.
-    return file;
-  }
 }
 
 export default function ScanPage() {
@@ -298,9 +267,15 @@ export default function ScanPage() {
   return (
     <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8">
       <h1 className="text-3xl font-bold tracking-tight mb-1">Add a Card</h1>
-      <p className="text-muted text-sm mb-8">
+      <p className="text-muted text-sm mb-1">
         Upload one or many photos at once and we&apos;ll identify each card, then look up recent sales to estimate its
         value.
+      </p>
+      <p className="text-muted text-sm mb-8">
+        Already added cards without a back photo?{" "}
+        <Link href="/add-backs" className="text-accent hover:underline">
+          Bulk-add backs ↗
+        </Link>
       </p>
 
       {error && (
