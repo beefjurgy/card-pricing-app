@@ -102,12 +102,12 @@ export default function ScanPage() {
 
   async function handleFronts(files: FileList | File[]) {
     setError(null);
-    const compressed = await Promise.all(Array.from(files).map(compressImage));
+    const compressed = await Promise.all(Array.from(files).map((file) => compressImage(file)));
     setPendingFronts((prev) => [...prev, ...compressed.map((file) => ({ file, previewUrl: URL.createObjectURL(file) }))]);
   }
 
   async function handleBacks(files: FileList | File[]) {
-    const compressed = await Promise.all(Array.from(files).map(compressImage));
+    const compressed = await Promise.all(Array.from(files).map((file) => compressImage(file)));
     setPendingBacks((prev) => [...prev, ...compressed.map((file) => ({ file, previewUrl: URL.createObjectURL(file) }))]);
   }
 
