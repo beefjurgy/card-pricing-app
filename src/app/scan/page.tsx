@@ -464,7 +464,7 @@ export default function ScanPage() {
                 <p className="text-xs text-muted mb-2">Card {i + 1}</p>
                 <div className="flex gap-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={item.frontPreviewUrl} alt="Front" className="flex-1 aspect-[3/4] rounded-md object-cover border border-border" />
+                  <img src={item.frontPreviewUrl} alt="Front" className="flex-1 min-w-0 aspect-[3/4] rounded-md object-cover border border-border" />
                   {item.backPreviewUrl && (
                     <div className="flex-1 relative">
                       {/* eslint-disable-next-line @next/next/no-img-element */}

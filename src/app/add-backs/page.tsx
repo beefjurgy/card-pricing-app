@@ -229,13 +229,13 @@ export default function AddBacksPage() {
                 <div className="flex gap-2">
                   {pair.card.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={pair.card.imageUrl} alt="Front" className="flex-1 aspect-[3/4] rounded-md object-cover border border-border" />
+                    <img src={pair.card.imageUrl} alt="Front" className="flex-1 min-w-0 aspect-[3/4] rounded-md object-cover border border-border" />
                   ) : (
-                    <div className="flex-1 aspect-[3/4] rounded-md border border-border flex items-center justify-center text-2xl">🃏</div>
+                    <div className="flex-1 min-w-0 aspect-[3/4] rounded-md border border-border flex items-center justify-center text-2xl">🃏</div>
                   )}
                   {pair.back && (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={pair.back.previewUrl} alt="Back" className="flex-1 aspect-[3/4] rounded-md object-cover border border-border" />
+                    <img src={pair.back.previewUrl} alt="Back" className="flex-1 min-w-0 aspect-[3/4] rounded-md object-cover border border-border" />
                   )}
                 </div>
               </div>
