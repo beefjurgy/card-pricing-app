@@ -25,7 +25,7 @@ const EMPTY_IDENTITY: CardIdentity = {
   autographGrade: "",
 };
 
-type Step = "upload" | "pairing" | "identifying" | "review" | "saving" | "complete";
+type Step = "upload" | "backs" | "pairing" | "identifying" | "review" | "saving" | "complete";
 
 interface QueueItem {
   front: File;
@@ -377,14 +377,26 @@ export default function ScanPage() {
             />
           </div>
 
+          <button
+            disabled={pendingFronts.length === 0}
+            onClick={() => setStep("backs")}
+            className="w-full py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {pendingFronts.length > 1 ? `Continue with ${pendingFronts.length} Cards` : "Continue"}
+          </button>
+        </div>
+      )}
+
+      {step === "backs" && (
+        <div className="space-y-6">
           <div className="rounded-xl border border-border bg-surface p-4">
             <p className="text-sm font-medium">
               Back photos <span className="text-muted font-normal">(optional)</span>
             </p>
             <p className="text-muted text-xs mt-0.5 mb-3">
               Helps confirm the set, card number, or a serial number the front doesn&apos;t show clearly. Select backs
-              in the same order as the fronts above — you&apos;ll get a chance to double-check the pairing before
-              anything&apos;s identified.
+              in the same order as the fronts you just picked — you&apos;ll get a chance to double-check the pairing
+              before anything&apos;s identified.
             </p>
             {pendingBacks.length > 0 && (
               <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 mb-3">
@@ -441,13 +453,20 @@ export default function ScanPage() {
             />
           </div>
 
-          <button
-            disabled={pendingFronts.length === 0}
-            onClick={startQueue}
-            className="w-full py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            {pendingFronts.length > 1 ? `Continue with ${pendingFronts.length} Cards` : "Identify Card"}
-          </button>
+          <div className="flex gap-3">
+            <button
+              onClick={() => setStep("upload")}
+              className="px-4 py-3 rounded-md border border-border text-muted hover:text-foreground transition-colors"
+            >
+              Back
+            </button>
+            <button
+              onClick={startQueue}
+              className="flex-1 py-3 rounded-md bg-brand text-white font-medium hover:opacity-90 transition-opacity"
+            >
+              {pendingBacks.length > 0 ? `Continue with ${pendingBacks.length} Back Photo${pendingBacks.length === 1 ? "" : "s"}` : "Skip — No Back Photos"}
+            </button>
+          </div>
         </div>
       )}
 
