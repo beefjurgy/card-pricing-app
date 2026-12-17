@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Image from "next/image";
 import Link from "next/link";
+import { compressImage } from "@/lib/imageCompress";
 import { LibraryCard } from "@/lib/types";
 import { isSortOption, sortCards, SortOption } from "@/lib/librarySort";
 import { ValuationCard } from "@/components/ValuationCard";
@@ -126,9 +127,10 @@ function CardDetailPageInner() {
     setImageError(null);
     setUploadingImage(side);
     try {
+      const compressed = await compressImage(file);
       const formData = new FormData();
       formData.append("side", side);
-      formData.append("image", file);
+      formData.append("image", compressed);
       const res = await fetch(`/api/library/${card.id}/image`, { method: "PATCH", body: formData });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not upload photo.");
