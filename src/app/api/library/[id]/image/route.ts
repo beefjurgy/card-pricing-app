@@ -43,7 +43,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const url = await uploadImage(file, imageKey(id, side === "back" ? "-back" : "", file.type));
   const updated = await setCardImage(id, side, url);
   if (!updated) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (previousUrl) await deleteImage(previousUrl);
+  // imageKey() is deterministic (<id>[-back].<ext>, no uniqueness token), so
+  // replacing with the same file type as before (the common case — most
+  // phone photos are JPEG) reuses the exact same key: the upload above
+  // already overwrote it in place. Deleting "the old image" in that case
+  // would delete the replacement that was just uploaded.
+  if (previousUrl && previousUrl !== url) await deleteImage(previousUrl);
 
   return NextResponse.json({ card: updated });
 }
